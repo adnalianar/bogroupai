@@ -42,7 +42,12 @@ const server = http.createServer(async (req, res) => {
             })
           }
         );
-
+const payload = {
+  systemInstruction: {
+    parts: [{ text: "Həmişə aydın, qısa və təbii Azərbaycan dilində cavab ver." }]
+  },
+  contents: [{ parts: [{ text: message || "Salam" }] }]
+};
         const data = await r.json();
         const reply =
           data?.candidates?.[0]?.content?.parts?.[0]?.text ||
