@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="az">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mənim AI</title>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #0f172a; color: #f8fafc; max-width: 700px; margin: 40px auto; padding: 0 16px; }
+    #chat { background: #1e293b; border-radius: 12px; padding: 16px; min-height: 300px; margin-bottom: 12px; white-space: pre-wrap; }
+    .msg { margin-bottom: 12px; line-height: 1.5; }
+    .user { color: #60a5fa; font-weight: 600; }
+    .ai { color: #34d399; }
+    form { display: flex; gap: 8px; }
+    input { flex: 1; padding: 12px; border-radius: 8px; border: 1px solid #334155; background: #0f172a; color: #fff; font-size: 16px; }
+    button { padding: 12px 20px; border-radius: 8px; border: none; background: #3b82f6; color: #fff; font-weight: 600; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <h2>Mənim AI</h2>
+  <div id="chat"></div>
+  <form id="f">
+    <input id="inp" placeholder="Mesajını yaz..." required />
+    <button type="submit">Göndər</button>
+  </form>
+  <script>
+    const chat = document.getElementById("chat");
+    const inp = document.getElementById("inp");
+    document.getElementById("f").onsubmit = async (e) => {
+      e.preventDefault();
+      const text = inp.value.trim();
+      if (!text) return;
+      inp.value = "";
+      chat.innerHTML += `<div class="msg"><span class="user">Sən:</span> ${text}</div>`;
+      try {
+        const res = await fetch("/api/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ message: text })
+        });
+        const data = await res.json();
+        chat.innerHTML += `<div class="msg"><span class="ai">AI:</span> ${data.reply}</div>`;
+      } catch (err) {
+        chat.innerHTML += `<div class="msg" style="color:#f87171">Xəta: ${err.message}</div>`;
+      }
+    };
+  </script>
+</body>
+</html>
