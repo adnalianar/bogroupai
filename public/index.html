@@ -5,44 +5,160 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Mənim AI</title>
   <style>
-    body { font-family: system-ui, sans-serif; background: #0f172a; color: #f8fafc; max-width: 700px; margin: 40px auto; padding: 0 16px; }
-    #chat { background: #1e293b; border-radius: 12px; padding: 16px; min-height: 300px; margin-bottom: 12px; white-space: pre-wrap; }
-    .msg { margin-bottom: 12px; line-height: 1.5; }
-    .user { color: #60a5fa; font-weight: 600; }
-    .ai { color: #34d399; }
-    form { display: flex; gap: 8px; }
-    input { flex: 1; padding: 12px; border-radius: 8px; border: 1px solid #334155; background: #0f172a; color: #fff; font-size: 16px; }
-    button { padding: 12px 20px; border-radius: 8px; border: none; background: #3b82f6; color: #fff; font-weight: 600; cursor: pointer; }
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      background: #0f172a;
+      color: #f8fafc;
+      max-width: 720px;
+      margin: 40px auto;
+      padding: 0 16px;
+    }
+    h2 {
+      margin: 0 0 12px;
+      font-weight: 700;
+    }
+    #chat {
+      background: #1e293b;
+      border-radius: 12px;
+      padding: 16px;
+      min-height: 320px;
+      max-height: 65vh;
+      overflow-y: auto;
+      margin-bottom: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .msg {
+      line-height: 1.55;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .label {
+      font-weight: 700;
+      margin-right: 6px;
+    }
+    .user .label { color: #60a5fa; }
+    .ai .label { color: #34d399; }
+    .err { color: #f87171; }
+    .pending { color: #94a3b8; font-style: italic; }
+    form {
+      display: flex;
+      gap: 8px;
+    }
+    input {
+      flex: 1;
+      padding: 12px 14px;
+      border-radius: 8px;
+      border: 1px solid #334155;
+      background: #0f172a;
+      color: #fff;
+      font-size: 16px;
+      outline: none;
+    }
+    input:focus {
+      border-color: #3b82f6;
+    }
+    button {
+      padding: 12px 20px;
+      border-radius: 8px;
+      border: none;
+      background: #3b82f6;
+      color: #fff;
+      font-weight: 600;
+      font-size: 15px;
+      cursor: pointer;
+    }
+    button:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+    }
   </style>
 </head>
 <body>
   <h2>Mənim AI</h2>
   <div id="chat"></div>
   <form id="f">
-    <input id="inp" placeholder="Mesajını yaz..." required />
-    <button type="submit">Göndər</button>
+    <input id="inp" placeholder="Mesajını yaz..." autocomplete="off" required />
+    <button id="btn" type="submit">Göndər</button>
   </form>
+
   <script>
     const chat = document.getElementById("chat");
     const inp = document.getElementById("inp");
-    document.getElementById("f").onsubmit = async (e) => {
+    const btn = document.getElementById("btn");
+    const form = document.getElementById("f");
+
+    function appendMessage(role, text, extraClass = "") {
+      const div = document.createElement("div");
+      div.className = `msg ${role} ${extraClass}`.trim();
+
+      const label = document.createElement("span");
+      label.className = "label";
+      label.textContent = role === "user" ? "Sən:" : "AI:";
+
+      const body = document.createElement("span");
+      body.textContent = text;
+
+      div.append(label, body);
+      chat.appendChild(div);
+      chat.scrollTop = chat.scrollHeight;
+      return body;
+    }
+
+    form.addEventListener("submit", async (e) => {
       e.preventDefault();
       const text = inp.value.trim();
       if (!text) return;
+
       inp.value = "";
-      chat.innerHTML += `<div class="msg"><span class="user">Sən:</span> ${text}</div>`;
+      inp.disabled = true;
+      btn.disabled = true;
+
+      appendMessage("user", text);
+      const pendingBody = appendMessage("ai", "Cavab gözlənilir...", "pending");
+
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 25000);
+
       try {
         const res = await fetch("/api/chat", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ message: text })
+          body: JSON.stringify({ message: text }),
+          signal: controller.signal
         });
-        const data = await res.json();
-        chat.innerHTML += `<div class="msg"><span class="ai">AI:</span> ${data.reply}</div>`;
+
+        const raw = await res.text();
+        let data = {};
+        try {
+          data = raw ? JSON.parse(raw) : {};
+        } catch {
+          data = { reply: raw };
+        }
+
+        pendingBody.parentElement.classList.remove("pending");
+
+        if (!res.ok) {
+          pendingBody.parentElement.classList.add("err");
+          pendingBody.textContent = data.error || data.reply || `Server xətası (HTTP ${res.status})`;
+        } else {
+          pendingBody.textContent = data.reply || data.error || "Boş cavab qayıtdı.";
+        }
       } catch (err) {
-        chat.innerHTML += `<div class="msg" style="color:#f87171">Xəta: ${err.message}</div>`;
+        pendingBody.parentElement.classList.remove("pending");
+        pendingBody.parentElement.classList.add("err");
+        pendingBody.textContent =
+          err.name === "AbortError"
+            ? "Sorğu vaxt aşımına düşdü (25s). Server yuxuda ola bilər, bir daha yoxla."
+            : `Xəta: ${err.message}`;
+      } finally {
+        clearTimeout(timer);
+        inp.disabled = false;
+        btn.disabled = false;
+        inp.focus();
       }
-    };
+    });
   </script>
 </body>
 </html>
