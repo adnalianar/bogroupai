@@ -7,9 +7,17 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(__dirname, "public");
 const PORT = Number(process.env.PORT) || 3000;
 const API_KEY = (process.env.GEMINI_API_KEY || "").trim();
-const MODEL = (process.env.GEMINI_MODEL || "gemini-4-hydrogen")
+
+const PRIMARY_MODEL = (process.env.GEMINI_MODEL || "gemini-4-hydrogen")
   .replace(/^models\//i, "")
   .trim();
+
+const FALLBACK_MODELS = [
+  PRIMARY_MODEL,
+  "gemini-3.8-flash",
+  "gemini-3.5-flash-lite",
+  "gemini-2.5-flash"
+].filter((m, i, arr) => m && arr.indexOf(m) === i);
 
 function sendJson(res, status, payload) {
   res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
@@ -47,12 +55,38 @@ function extractReply(data) {
       .filter(Boolean);
     if (texts.length) return texts.join("\n").trim();
   }
-  return (
-    data?.response?.text ||
-    data?.message ||
-    data?.error?.message ||
-    ""
-  );
+  return data?.response?.text || data?.message || data?.error?.message || "";
+}
+
+async function callModel(model, promptText) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 20000);
+
+  try {
+    const response = await fetch("https://generativelanguage.googleapis.com/v1beta/interactions", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": API_KEY
+      },
+      signal: controller.signal,
+      body: JSON.stringify({
+        model,
+        input: promptText
+      })
+    });
+
+    const data = await response.json().catch(() => ({}));
+    const msg = data?.error?.message || "";
+    const overloaded =
+      response.status === 429 ||
+      response.status === 503 ||
+      /high demand|overloaded|try again/i.test(msg);
+
+    return { ok: response.ok, status: response.status, data, msg, overloaded };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 const server = http.createServer(async (req, res) => {
@@ -62,8 +96,7 @@ const server = http.createServer(async (req, res) => {
     return sendJson(res, 200, {
       ok: true,
       hasApiKey: Boolean(API_KEY),
-      model: MODEL,
-      endpoint: "/v1beta/interactions"
+      models: FALLBACK_MODELS
     });
   }
 
@@ -94,39 +127,46 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 400, { error: "Mesaj boş ola bilməz." });
     }
 
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 20000);
+    const history = Array.isArray(body.history) ? body.history.slice(-8) : [];
+    const formattedHistory = history
+      .map((m) => `${m.role === "assistant" ? "Asistent" : "İstifadəçi"}: ${m.text}`)
+      .join("\n");
+
+    const promptText = [
+      "Həmişə aydın, təbii və faydalı Azərbaycan dilində cavab ver.",
+      formattedHistory ? `Əvvəlki dialoq:\n${formattedHistory}` : "",
+      `İstifadəçi: ${message}`
+    ]
+      .filter(Boolean)
+      .join("\n\n");
 
     try {
-      const response = await fetch("https://generativelanguage.googleapis.com/v1beta/interactions", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-goog-api-key": API_KEY
-        },
-        signal: controller.signal,
-        body: JSON.stringify({
-          model: MODEL,
-          input: `Həmişə qısa və aydın Azərbaycan dilində cavab ver: ${message}`
-        })
-      });
+      let lastResult = null;
+      let usedModel = PRIMARY_MODEL;
 
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        return sendJson(res, response.status, {
-          error: data?.error?.message || `API xətası (${response.status})`
-        });
+      for (const model of FALLBACK_MODELS) {
+        usedModel = model;
+        const result = await callModel(model, promptText);
+        lastResult = result;
+
+        if (result.ok) {
+          const reply = extractReply(result.data) || JSON.stringify(result.data);
+          return sendJson(res, 200, { reply, model: usedModel });
+        }
+
+        if (!result.overloaded && result.status !== 404) {
+          break;
+        }
       }
 
-      const reply = extractReply(data) || JSON.stringify(data);
-      return sendJson(res, 200, { reply, model: MODEL });
+      return sendJson(res, lastResult?.status || 503, {
+        error: lastResult?.msg || "Modellər hazırda yüklənib, biraz sonra yenidən yoxla."
+      });
     } catch (err) {
       if (err.name === "AbortError") {
         return sendJson(res, 504, { error: "API 20 saniyədə cavab vermədi." });
       }
       return sendJson(res, 500, { error: err.message || "Server xətası." });
-    } finally {
-      clearTimeout(timer);
     }
   }
 
@@ -134,5 +174,5 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, "0.0.0.0", () => {
-  console.log(`Server işləyir: ${PORT} | model: ${MODEL}`);
+  console.log(`Server işləyir: ${PORT} | models: ${FALLBACK_MODELS.join(", ")}`);
 });
