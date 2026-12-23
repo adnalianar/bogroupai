@@ -8,11 +8,6 @@ const PUBLIC_DIR = path.join(__dirname, "public");
 const PORT = Number(process.env.PORT) || 3000;
 const API_KEY = (process.env.GEMINI_API_KEY || "").trim();
 
-const IMAGE_API_URL = (process.env.IMAGE_API_URL || "").trim();
-const AUDIO_API_URL = (process.env.AUDIO_API_URL || "").trim();
-const VIDEO_API_URL = (process.env.VIDEO_API_URL || "").trim();
-const MEDIA_API_KEY = (process.env.MEDIA_API_KEY || "").trim();
-
 const PRIMARY_MODEL = (process.env.GEMINI_MODEL || "gemini-4-hydrogen")
   .replace(/^models\//i, "")
   .trim();
@@ -109,41 +104,6 @@ async function callGemini(model, promptText) {
   }
 }
 
-async function runGeminiWithFallback(promptText) {
-  let lastResult = null;
-  for (const model of FALLBACK_MODELS) {
-    const result = await callGemini(model, promptText);
-    lastResult = result;
-    if (result.ok) {
-      const reply = extractReply(result.data);
-      if (reply) return { ok: true, reply, model };
-    }
-    if (!result.overloaded && result.status !== 404) break;
-  }
-  return {
-    ok: false,
-    status: lastResult?.status || 503,
-    error: lastResult?.msg || "Modellər hazırda yüklənib."
-  };
-}
-
-async function callExternalMedia(endpoint, prompt) {
-  if (!endpoint) return null;
-  const headers = { "Content-Type": "application/json" };
-  if (MEDIA_API_KEY) headers.Authorization = `Bearer ${MEDIA_API_KEY}`;
-
-  const res = await fetch(endpoint, {
-    method: "POST",
-    headers,
-    body: JSON.stringify({ prompt })
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(data?.error || `Media API xətası (${res.status})`);
-  }
-  return data;
-}
-
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
 
@@ -151,12 +111,8 @@ const server = http.createServer(async (req, res) => {
     return sendJson(res, 200, {
       ok: true,
       hasApiKey: Boolean(API_KEY),
-      models: FALLBACK_MODELS,
-      media: {
-        image: Boolean(IMAGE_API_URL),
-        audio: Boolean(AUDIO_API_URL),
-        video: Boolean(VIDEO_API_URL)
-      }
+      endpoint: "/v1beta/interactions",
+      models: FALLBACK_MODELS
     });
   }
 
@@ -168,69 +124,6 @@ const server = http.createServer(async (req, res) => {
     }
     res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
     return fs.createReadStream(htmlPath).pipe(res);
-  }
-
-  if (req.method === "POST" && url.pathname === "/api/media") {
-    let body;
-    try {
-      body = await readJsonBody(req);
-    } catch (err) {
-      return sendJson(res, 400, { error: err.message });
-    }
-
-    const type = String(body.type || "").trim();
-    const prompt = String(body.prompt || "").trim();
-    if (!prompt) return sendJson(res, 400, { error: "Prompt boş ola bilməz." });
-
-    try {
-      if (type === "image") {
-        if (IMAGE_API_URL) {
-          const data = await callExternalMedia(IMAGE_API_URL, prompt);
-          return sendJson(res, 200, { type: "image", url: data.url || data.imageUrl || "", data });
-        }
-        const gem = await runGeminiWithFallback(
-          `Azərbaycan dilində şəkil yaratma üçün ətraflı vizual prompt və kompozisiya təsviri yaz: ${prompt}`
-        );
-        return sendJson(res, 200, {
-          type: "image_prompt",
-          reply: gem.ok
-            ? `Şəkil API-si qoşulmayıb (IMAGE_API_URL boşdur), amma hazır prompt budur:\n\n${gem.reply}`
-            : gem.error
-        });
-      }
-
-      if (type === "audio") {
-        if (AUDIO_API_URL) {
-          const data = await callExternalMedia(AUDIO_API_URL, prompt);
-          return sendJson(res, 200, { type: "audio", url: data.url || data.audioUrl || "", data });
-        }
-        return sendJson(res, 200, {
-          type: "browser_tts",
-          text: prompt,
-          reply: "Səs brauzer TTS mühərriki ilə səsləndirilməyə hazırdır."
-        });
-      }
-
-      if (type === "video") {
-        if (VIDEO_API_URL) {
-          const data = await callExternalMedia(VIDEO_API_URL, prompt);
-          return sendJson(res, 200, { type: "video", url: data.url || data.videoUrl || "", data });
-        }
-        const gem = await runGeminiWithFallback(
-          `Qısa video (15-30 saniyə) üçün Azərbaycan dilində ssenari, kamera hərəkətləri və kadr-kadr prompt hazırla: ${prompt}`
-        );
-        return sendJson(res, 200, {
-          type: "video_plan",
-          reply: gem.ok
-            ? `Video API-si qoşulmayıb (VIDEO_API_URL boşdur), amma hazır video ssenarisi budur:\n\n${gem.reply}`
-            : gem.error
-        });
-      }
-
-      return sendJson(res, 400, { error: "Dəstəklənməyən media tipi." });
-    } catch (err) {
-      return sendJson(res, 500, { error: err.message || "Media xətası." });
-    }
   }
 
   if (req.method === "POST" && url.pathname === "/api/chat") {
@@ -256,19 +149,41 @@ const server = http.createServer(async (req, res) => {
       .join("\n");
 
     const promptText = [
-      "Həmişə aydın, təbii və səlis Azərbaycan dilində cavab ver.",
+      "Sən dəqiq, aydın və təbii Azərbaycan dilində cavab verən AI köməkçisən.",
       formattedHistory ? `Əvvəlki dialoq:\n${formattedHistory}` : "",
       `İstifadəçi: ${message}`
     ]
       .filter(Boolean)
       .join("\n\n");
 
-    const gem = await runGeminiWithFallback(promptText);
-    if (!gem.ok) {
-      return sendJson(res, gem.status || 503, { error: gem.error });
-    }
+    try {
+      let lastResult = null;
 
-    return sendJson(res, 200, { reply: gem.reply, model: gem.model });
+      for (const model of FALLBACK_MODELS) {
+        const result = await callGemini(model, promptText);
+        lastResult = result;
+
+        if (result.ok) {
+          const reply = extractReply(result.data);
+          if (reply) {
+            return sendJson(res, 200, { reply, model });
+          }
+        }
+
+        if (!result.overloaded && result.status !== 404) {
+          break;
+        }
+      }
+
+      return sendJson(res, lastResult?.status || 503, {
+        error: lastResult?.msg || "Gemini modelləri hazırda yüklənib, biraz sonra yenidən yoxla."
+      });
+    } catch (err) {
+      if (err.name === "AbortError") {
+        return sendJson(res, 504, { error: "Gemini API 25 saniyədə cavab vermədi." });
+      }
+      return sendJson(res, 500, { error: err.message || "Server xətası." });
+    }
   }
 
   return sendJson(res, 404, { error: "Tapılmadı." });
