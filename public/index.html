@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Gemini Klonu</title>
+  <title>Mənim Gemini AI</title>
   <style>
     :root {
       --bg: #131314;
@@ -247,7 +247,9 @@
     }
 
     function escapeHtml(s) {
-      return s.replace(/[&<>"']/g, (m) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
+      return s.replace(/[&<>"']/g, (m) => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+      }[m]));
     }
 
     function formatText(text) {
@@ -287,7 +289,9 @@
         row.className = "row " + (m.role === "user" ? "user" : "ai");
         const bubble = document.createElement("div");
         bubble.className = "bubble";
-        bubble.innerHTML = m.role === "user" ? escapeHtml(m.text).replace(/\n/g, "<br>") : formatText(m.text);
+        bubble.innerHTML = m.role === "user"
+          ? escapeHtml(m.text).replace(/\n/g, "<br>")
+          : formatText(m.text);
         row.appendChild(bubble);
         container.appendChild(row);
       }
@@ -341,14 +345,16 @@
       sendBtn.disabled = true;
 
       try {
-        const history = chat.messages.slice(0, -1).slice(-8);
+        const history = chat.messages.slice(0, -1).slice(-10);
         const res = await fetch("/api/chat", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ message: text, history })
         });
         const data = await res.json();
-        pending.text = res.ok ? (data.reply || "Boş cavab") : ("Xəta: " + (data.error || res.status));
+        pending.text = res.ok
+          ? (data.reply || "Boş cavab")
+          : ("Xəta: " + (data.error || res.status));
         if (data.model) document.getElementById("modelBadge").textContent = data.model;
       } catch (err) {
         pending.text = "Şəbəkə xətası: " + err.message;
