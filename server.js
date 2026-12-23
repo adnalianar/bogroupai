@@ -30,7 +30,7 @@ function readJsonBody(req) {
     req.on("data", (chunk) => {
       raw += chunk;
       if (Buffer.byteLength(raw, "utf8") > 1_000_000) {
-        reject(new Error("İstek boyutu çok büyük."));
+        reject(new Error("Sorğu çox böyükdür."));
         req.destroy();
       }
     });
@@ -38,7 +38,7 @@ function readJsonBody(req) {
       try {
         resolve(raw ? JSON.parse(raw) : {});
       } catch {
-        reject(new Error("Geçersiz JSON."));
+        reject(new Error("JSON formatı səhvdir."));
       }
     });
     req.on("error", reject);
@@ -73,9 +73,9 @@ function extractReply(data) {
   return data?.response?.text || data?.message || data?.error?.message || "";
 }
 
-async function callModel(model, promptText) {
+async function callGemini(model, promptText) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 20000);
+  const timer = setTimeout(() => controller.abort(), 25000);
 
   try {
     const response = await fetch("https://generativelanguage.googleapis.com/v1beta/interactions", {
@@ -111,6 +111,7 @@ const server = http.createServer(async (req, res) => {
     return sendJson(res, 200, {
       ok: true,
       hasApiKey: Boolean(API_KEY),
+      endpoint: "/v1beta/interactions",
       models: FALLBACK_MODELS
     });
   }
@@ -119,7 +120,7 @@ const server = http.createServer(async (req, res) => {
     const htmlPath = path.join(PUBLIC_DIR, "index.html");
     if (!fs.existsSync(htmlPath)) {
       res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
-      return res.end("public/index.html bulunamadı.");
+      return res.end("public/index.html tapılmadı.");
     }
     res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
     return fs.createReadStream(htmlPath).pipe(res);
@@ -127,7 +128,7 @@ const server = http.createServer(async (req, res) => {
 
   if (req.method === "POST" && url.pathname === "/api/chat") {
     if (!API_KEY) {
-      return sendJson(res, 500, { error: "GEMINI_API_KEY tanımlı değil." });
+      return sendJson(res, 500, { error: "GEMINI_API_KEY təyin edilməyib." });
     }
 
     let body;
@@ -139,18 +140,18 @@ const server = http.createServer(async (req, res) => {
 
     const message = String(body.message || "").trim();
     if (!message) {
-      return sendJson(res, 400, { error: "Mesaj boş olamaz." });
+      return sendJson(res, 400, { error: "Mesaj boş ola bilməz." });
     }
 
-    const history = Array.isArray(body.history) ? body.history.slice(-8) : [];
+    const history = Array.isArray(body.history) ? body.history.slice(-10) : [];
     const formattedHistory = history
-      .map((m) => `${m.role === "assistant" ? "Asistan" : "Kullanıcı"}: ${m.text}`)
+      .map((m) => `${m.role === "assistant" ? "Asistent" : "İstifadəçi"}: ${m.text}`)
       .join("\n");
 
     const promptText = [
-      "Her zaman açık, net ve doğal yanıt ver.",
-      formattedHistory ? `Önceki konuşma:\n${formattedHistory}` : "",
-      `Kullanıcı: ${message}`
+      "Sən dəqiq, aydın və təbii Azərbaycan dilində cavab verən AI köməkçisən.",
+      formattedHistory ? `Əvvəlki dialoq:\n${formattedHistory}` : "",
+      `İstifadəçi: ${message}`
     ]
       .filter(Boolean)
       .join("\n\n");
@@ -159,12 +160,14 @@ const server = http.createServer(async (req, res) => {
       let lastResult = null;
 
       for (const model of FALLBACK_MODELS) {
-        const result = await callModel(model, promptText);
+        const result = await callGemini(model, promptText);
         lastResult = result;
 
         if (result.ok) {
-          const reply = extractReply(result.data) || "Boş yanıt döndü.";
-          return sendJson(res, 200, { reply, model });
+          const reply = extractReply(result.data);
+          if (reply) {
+            return sendJson(res, 200, { reply, model });
+          }
         }
 
         if (!result.overloaded && result.status !== 404) {
@@ -173,19 +176,19 @@ const server = http.createServer(async (req, res) => {
       }
 
       return sendJson(res, lastResult?.status || 503, {
-        error: lastResult?.msg || "Modeller şu an yoğun, biraz sonra tekrar dene."
+        error: lastResult?.msg || "Gemini modelləri hazırda yüklənib, biraz sonra yenidən yoxla."
       });
     } catch (err) {
       if (err.name === "AbortError") {
-        return sendJson(res, 504, { error: "API 20 saniyede yanıt vermedi." });
+        return sendJson(res, 504, { error: "Gemini API 25 saniyədə cavab vermədi." });
       }
-      return sendJson(res, 500, { error: err.message || "Sunucu hatası." });
+      return sendJson(res, 500, { error: err.message || "Server xətası." });
     }
   }
 
-  return sendJson(res, 404, { error: "Bulunamadı." });
+  return sendJson(res, 404, { error: "Tapılmadı." });
 });
 
 server.listen(PORT, "0.0.0.0", () => {
-  console.log(`Sunucu çalışıyor: ${PORT} | modeller: ${FALLBACK_MODELS.join(", ")}`);
+  console.log(`Server işləyir: ${PORT} | models: ${FALLBACK_MODELS.join(", ")}`);
 });
